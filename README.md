@@ -175,7 +175,7 @@ The setup script creates a `.env.dev` file with these defaults:
 docker-compose --env-file .env.dev up -d
 
 # Check all services are running
-docker-compose ps
+docker-compose --env-file .env.dev ps
 ```
 
 #### 4. Verify Everything is Working
@@ -334,6 +334,8 @@ docker-compose --env-file .env.staging up -d
 ```
 
 ## 🚨 Troubleshooting
+
+See [TROUBLESHOOTING.md](TROUBLESHOOTING.md) for known issues, including "variable is not set" warnings and 500 errors on `/products`.
 
 ### Common Issues
 

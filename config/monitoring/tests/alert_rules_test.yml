@@ -1,0 +1,302 @@
+# Unit tests for alert_rules.yml and sli_rules.yml.
+#
+# Run from the repo root:
+#   ./scripts/test_alert_rules.sh
+#
+# Each test feeds fake time series into the rules and asserts which alerts
+# fire. Series names and labels MUST match what the app really exposes
+# (see src/api/metrics.py). That is the point: a rule that queries a metric
+# that does not exist silently returns nothing, and only a test catches it.
+#
+# Series syntax:  'a+bxN' = start at a, add b each step, N+1 samples total.
+#                 'a+0xN' = flat counter (no new events).
+
+rule_files:
+  - ../alert_rules.yml
+  - ../sli_rules.yml
+
+evaluation_interval: 1m
+
+tests:
+  # ---------------------------------------------------------------------------
+  # HighErrorRate: more than 5% of requests are 5xx for 2 minutes.
+  # ---------------------------------------------------------------------------
+  - name: HighErrorRate fires when 10% of requests are 5xx
+    interval: 1m
+    input_series:
+      - series: 'kodekloud_http_requests_total{method="POST",route="/checkout",status_code="500"}'
+        values: '0+10x20'
+      - series: 'kodekloud_http_requests_total{method="POST",route="/checkout",status_code="200"}'
+        values: '0+90x20'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: HighErrorRate
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+            exp_annotations:
+              summary: "High 5xx error rate"
+              description: "More than 5% of requests returned a 5xx status over the last 5 minutes. Current value: 10%."
+
+  - name: HighErrorRate ignores 4xx client errors
+    interval: 1m
+    input_series:
+      - series: 'kodekloud_http_requests_total{method="POST",route="/checkout",status_code="404"}'
+        values: '0+50x20'
+      - series: 'kodekloud_http_requests_total{method="POST",route="/checkout",status_code="200"}'
+        values: '0+50x20'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: HighErrorRate
+        exp_alerts: []
+
+  - name: HighErrorRate ignores health and metrics probe traffic
+    interval: 1m
+    input_series:
+      # 5xx on /health must not count: probes are not user traffic.
+      - series: 'kodekloud_http_requests_total{method="GET",route="/health",status_code="503"}'
+        values: '0+50x20'
+      - series: 'kodekloud_http_requests_total{method="GET",route="/products",status_code="200"}'
+        values: '0+50x20'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: HighErrorRate
+        exp_alerts: []
+
+  # ---------------------------------------------------------------------------
+  # LongRequestDuration: p95 above 1s for 5 minutes.
+  # ---------------------------------------------------------------------------
+  - name: LongRequestDuration fires when p95 is above 1s
+    interval: 1m
+    input_series:
+      # 50% of requests under 1s, the rest between 1s and 2.5s: p95 is about 2.35s.
+      - series: 'kodekloud_http_request_duration_seconds_bucket{method="GET",route="/products",le="1.0"}'
+        values: '0+50x30'
+      - series: 'kodekloud_http_request_duration_seconds_bucket{method="GET",route="/products",le="2.5"}'
+        values: '0+100x30'
+      - series: 'kodekloud_http_request_duration_seconds_bucket{method="GET",route="/products",le="+Inf"}'
+        values: '0+100x30'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: LongRequestDuration
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: "Long request duration"
+              description: "95th percentile request duration is above 1 second (current: 2.35s)."
+
+  # ---------------------------------------------------------------------------
+  # TargetDown: any scrape target is down for 2 minutes.
+  # ---------------------------------------------------------------------------
+  - name: TargetDown fires when a scrape target is down
+    interval: 1m
+    input_series:
+      - series: 'up{job="kodekloud-record-store-api",instance="api:8000"}'
+        values: '1+0x3 0+0x10'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: TargetDown
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              job: kodekloud-record-store-api
+              instance: "api:8000"
+            exp_annotations:
+              summary: "Scrape target kodekloud-record-store-api (api:8000) is down"
+              description: "Prometheus has not been able to scrape api:8000 (job kodekloud-record-store-api) for 2 minutes."
+
+  - name: TargetDown stays quiet when targets are up
+    interval: 1m
+    input_series:
+      - series: 'up{job="kodekloud-record-store-api",instance="api:8000"}'
+        values: '1+0x20'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: TargetDown
+        exp_alerts: []
+
+  # ---------------------------------------------------------------------------
+  # Black-box probe alerts (what a user would see from outside).
+  # ---------------------------------------------------------------------------
+  - name: HealthProbeFailing fires when the blackbox probe fails
+    interval: 1m
+    input_series:
+      - series: 'probe_success{job="blackbox-health",instance="http://api:8000/health"}'
+        values: '0+0x10'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: HealthProbeFailing
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              job: blackbox-health
+              instance: "http://api:8000/health"
+            exp_annotations:
+              summary: "Health probe failing for http://api:8000/health"
+              description: "The blackbox exporter has failed to reach http://api:8000/health for 2 minutes. Users are likely affected."
+
+  - name: HighUserLatency fires on the real blackbox job name
+    interval: 1m
+    input_series:
+      - series: 'probe_duration_seconds{job="blackbox-health",instance="http://api:8000/health"}'
+        values: '3+0x15'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: HighUserLatency
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              monitoring_type: black-box
+              job: blackbox-health
+              instance: "http://api:8000/health"
+            exp_annotations:
+              summary: "High user-perceived latency on http://api:8000/health"
+              description: "The probe to http://api:8000/health takes more than 2 seconds (current: 3s)."
+
+  # ---------------------------------------------------------------------------
+  # Checkout SLO: 99.9% of checkout requests succeed (error budget = 0.1%).
+  # Multi-window, multi-burn-rate alerts (Google SRE Workbook, ch. 5):
+  #   fast   : 14.4x burn over 1h AND 5m  -> ratio above 1.44%  (critical)
+  #   medium :  6x   burn over 6h AND 30m -> ratio above 0.6%   (warning)
+  #   slow   :  3x   burn over 1d AND 2h  -> ratio above 0.3%   (info)
+  # ---------------------------------------------------------------------------
+  - name: Checkout fast burn fires on a sustained 20% error rate
+    interval: 1m
+    input_series:
+      - series: 'kodekloud_http_requests_total{method="POST",route="/checkout",status_code="500"}'
+        values: '0+40x90'
+      - series: 'kodekloud_http_requests_total{method="POST",route="/checkout",status_code="200"}'
+        values: '0+160x90'
+    alert_rule_test:
+      - eval_time: 80m
+        alertname: CheckoutErrorBudgetBurnFast
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              team: platform
+              sli: availability
+            exp_annotations:
+              summary: "Checkout is burning its error budget 14x too fast"
+              description: "Checkout 5xx ratio is 20% over 1h (threshold 1.44%) and still above the threshold over 5m. At this rate the 30-day error budget is gone in about 2 days."
+              impact: "Customers are unable to complete purchases."
+              runbook: "docs/runbooks/checkout-errors.md"
+
+  - name: Checkout fast burn ignores a short spike that already recovered
+    interval: 1m
+    input_series:
+      # 5 minutes of 10% errors, then a clean hour. The 1h ratio stays under 1.44%
+      # and the 5m ratio is zero, so neither window should page.
+      - series: 'kodekloud_http_requests_total{method="POST",route="/checkout",status_code="500"}'
+        values: '0+20x5 100+0x60'
+      - series: 'kodekloud_http_requests_total{method="POST",route="/checkout",status_code="200"}'
+        values: '0+180x65'
+    alert_rule_test:
+      - eval_time: 60m
+        alertname: CheckoutErrorBudgetBurnFast
+        exp_alerts: []
+
+  - name: Checkout medium burn fires at 1% errors, and fast burn does not
+    interval: 1m
+    input_series:
+      # 1% errors is 10x the budget: above the 6x medium threshold (0.6%),
+      # below the 14.4x fast threshold (1.44%).
+      - series: 'kodekloud_http_requests_total{method="POST",route="/checkout",status_code="500"}'
+        values: '0+1x420'
+      - series: 'kodekloud_http_requests_total{method="POST",route="/checkout",status_code="200"}'
+        values: '0+99x420'
+    alert_rule_test:
+      - eval_time: 400m
+        alertname: CheckoutErrorBudgetBurnMedium
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              team: platform
+              sli: availability
+            exp_annotations:
+              summary: "Checkout is burning its error budget 6x too fast"
+              description: "Checkout 5xx ratio is 1% over 6h (threshold 0.6%) and still above the threshold over 30m. At this rate the 30-day error budget is gone in about 5 days."
+              runbook: "docs/runbooks/checkout-errors.md"
+      - eval_time: 400m
+        alertname: CheckoutErrorBudgetBurnFast
+        exp_alerts: []
+
+  - name: Checkout slow burn fires at 0.4% errors, and medium burn does not
+    interval: 1m
+    input_series:
+      # 0.4% errors is 4x the budget: above the 3x slow threshold (0.3%),
+      # below the 6x medium threshold (0.6%).
+      - series: 'kodekloud_http_requests_total{method="POST",route="/checkout",status_code="500"}'
+        values: '0+4x1600'
+      - series: 'kodekloud_http_requests_total{method="POST",route="/checkout",status_code="200"}'
+        values: '0+996x1600'
+    alert_rule_test:
+      - eval_time: 1550m
+        alertname: CheckoutErrorBudgetBurnSlow
+        exp_alerts:
+          - exp_labels:
+              severity: info
+              team: platform
+              sli: availability
+            exp_annotations:
+              summary: "Checkout is burning its error budget 3x too fast"
+              description: "Checkout 5xx ratio is 0.4% over 1d (threshold 0.3%). At this rate the 30-day error budget is gone in about 10 days. Open a ticket, no page needed."
+              runbook: "docs/runbooks/checkout-errors.md"
+      - eval_time: 1550m
+        alertname: CheckoutErrorBudgetBurnMedium
+        exp_alerts: []
+
+  - name: Checkout ignores 4xx responses (client errors do not burn budget)
+    interval: 1m
+    input_series:
+      - series: 'kodekloud_http_requests_total{method="POST",route="/checkout",status_code="404"}'
+        values: '0+50x90'
+      - series: 'kodekloud_http_requests_total{method="POST",route="/checkout",status_code="200"}'
+        values: '0+50x90'
+    alert_rule_test:
+      - eval_time: 80m
+        alertname: CheckoutErrorBudgetBurnFast
+        exp_alerts: []
+
+  - name: Checkout latency alert fires when p95 is above 500ms
+    interval: 1m
+    input_series:
+      # Half of requests finish under 0.5s, the rest between 0.5s and 1s.
+      - series: 'kodekloud_http_request_duration_seconds_bucket{method="POST",route="/checkout",le="0.5"}'
+        values: '0+50x30'
+      - series: 'kodekloud_http_request_duration_seconds_bucket{method="POST",route="/checkout",le="1.0"}'
+        values: '0+100x30'
+      - series: 'kodekloud_http_request_duration_seconds_bucket{method="POST",route="/checkout",le="+Inf"}'
+        values: '0+100x30'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: CheckoutLatencyTooHigh
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              team: platform
+              sli: latency
+            exp_annotations:
+              summary: "Checkout p95 latency is above the 500ms SLO"
+              description: "Checkout p95 latency is 950ms over the last 5m, above the 0.5s target."
+              runbook: "docs/runbooks/checkout-latency.md"
+
+  # ---------------------------------------------------------------------------
+  # Recording rules: check the SLI numbers dashboards and alerts build on.
+  # ---------------------------------------------------------------------------
+  - name: sli:error_rate:ratio_5m counts 5xx only and excludes probe routes
+    interval: 1m
+    input_series:
+      - series: 'kodekloud_http_requests_total{method="GET",route="/products",status_code="500"}'
+        values: '0+10x10'
+      - series: 'kodekloud_http_requests_total{method="GET",route="/products",status_code="200"}'
+        values: '0+90x10'
+      - series: 'kodekloud_http_requests_total{method="GET",route="/health",status_code="200"}'
+        values: '0+1000x10'
+    promql_expr_test:
+      # round() avoids floating-point noise (0.09999999999999999 vs 0.1).
+      - expr: round(sli:error_rate:ratio_5m, 0.001)
+        eval_time: 10m
+        exp_samples:
+          - labels: '{sli="error_rate",window="5m"}'
+            value: 0.1

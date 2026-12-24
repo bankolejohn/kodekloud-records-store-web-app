@@ -1,111 +1,184 @@
-# Uncomment to add alerts to Alertmanager
+# Prometheus alert and recording rules.
+#
+# Metric names and labels here must match what the app exposes (see
+# src/api/metrics.py): kodekloud_http_requests_total{method,route,status_code}
+# and kodekloud_http_request_duration_seconds_bucket{method,route,le}.
+# Run ./scripts/test_alert_rules.sh after every change. A rule that queries a
+# metric that does not exist never errors, it just never fires.
+#
+# Conventions:
+#   - 5xx only counts as an error. 4xx are client errors and do not burn budget.
+#   - /health and /metrics are probe traffic, excluded from user-facing ratios.
 groups:
-- name: Cause Alerts
-  rules:
-  - alert: DemoAlert
-    expr: up == 1
-    for: 10s
-    labels:
-      severity: warning
-    annotations:
-      summary: "Demo alert for testing Alertmanager"
-      description: "This is a demo alert that fires immediately to test the alerting pipeline."
-      
-  - alert: CriticalDemoAlert
-    expr: prometheus_config_last_reload_successful == 1
-    for: 10s
-    labels:
-      severity: critical
-    annotations:
-      summary: "Critical demo alert for testing"
-      description: "This critical alert demonstrates the alerting workflow."
-  - alert: HighErrorRate
-    expr: sum(rate(http_requests_total{status_code=~"4xx|5xx"}[5m])) / sum(rate(http_requests_total[5m])) > 0.05
-    for: 2m
-    labels:
-      severity: critical
-    annotations:
-      summary: "High error rate detected"
-      description: "The error rate is above 5% for the last 5 minutes."
+  - name: Cause Alerts
+    rules:
+      - alert: TargetDown
+        expr: up == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Scrape target {{ $labels.job }} ({{ $labels.instance }}) is down"
+          description: "Prometheus has not been able to scrape {{ $labels.instance }} (job {{ $labels.job }}) for 2 minutes."
 
-  - alert: LongRequestDuration
-    expr: histogram_quantile(0.95, sum(rate(http_request_duration_seconds_bucket[5m])) by (le)) > 1
-    for: 5m
-    labels:
-      severity: warning
-    annotations:
-      summary: "Long request duration detected"
-      description: "95th percentile request duration is above 1 second for the last 5 minutes."
-    
-  - alert: HighUserLatency
-    expr: probe_duration_seconds{job="blackbox"} > 2
-    for: 5m
-    labels:
-      severity: warning
-      monitoring_type: black-box
-    annotations:
-      summary: "High user-perceived latency"
-      description: "Users are experiencing response times above 2 seconds."
+      - alert: HighErrorRate
+        expr: |
+          sum(rate(kodekloud_http_requests_total{status_code=~"5..", route!~"/health|/metrics"}[5m]))
+          /
+          sum(rate(kodekloud_http_requests_total{route!~"/health|/metrics"}[5m]))
+          > 0.05
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "High 5xx error rate"
+          description: "More than 5% of requests returned a 5xx status over the last 5 minutes. Current value: {{ $value | humanizePercentage }}."
 
-- name: KodeKloud_Records_Checkout_SLOs (SLO-Based Alerts)
-  rules:
-  - record: checkout:request_failures:ratio_5m
-    expr: sum(rate(http_requests_total{endpoint="/checkout", status_code=~"4xx|5xx"}[5m])) / sum(rate(http_requests_total{endpoint="/checkout"}[5m]))
-    labels:
-      sli: availability
+      - alert: LongRequestDuration
+        expr: |
+          histogram_quantile(0.95,
+            sum(rate(kodekloud_http_request_duration_seconds_bucket{route!~"/health|/metrics"}[5m])) by (le)
+          ) > 1
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Long request duration"
+          description: "95th percentile request duration is above 1 second (current: {{ $value | humanizeDuration }})."
 
-  - record: checkout:request_latency:p95_5m
-    expr: histogram_quantile(0.95, sum(rate(http_request_duration_seconds_bucket{endpoint="/checkout"}[5m])) by (le))
-    labels:
-      sli: latency
+      # Black-box alerts: what a user sees from outside. Job name comes from
+      # prometheus.yml (blackbox-health), not "blackbox".
+      - alert: HealthProbeFailing
+        expr: probe_success{job="blackbox-health"} == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Health probe failing for {{ $labels.instance }}"
+          description: "The blackbox exporter has failed to reach {{ $labels.instance }} for 2 minutes. Users are likely affected."
 
-  - alert: CheckoutErrorBudgetBurnFast
-    expr: checkout:request_failures:ratio_5m > 0.1
-    for: 5m
-    labels:
-      severity: critical
-      team: platform
-    annotations:
-      summary: "Checkout API error budget burning too fast"
-      description: "Checkout is failing at {{ $value | humanizePercentage }} error rate over the last 5m, consuming error budget 10x faster than allowed. This would exhaust our 30-day budget in ~3 days."
-      dashboard: "https://grafana.kodekloud-records.com/d/checkout"
-      playbook: "https://wiki.kodekloud-records.com/playbooks/checkout-errors"
-      impact: "Customers are unable to complete purchases"
+      - alert: HighUserLatency
+        expr: probe_duration_seconds{job="blackbox-health"} > 2
+        for: 5m
+        labels:
+          severity: warning
+          monitoring_type: black-box
+        annotations:
+          summary: "High user-perceived latency on {{ $labels.instance }}"
+          description: "The probe to {{ $labels.instance }} takes more than 2 seconds (current: {{ $value | humanizeDuration }})."
 
-  - alert: CheckoutErrorBudgetBurnMedium
-    expr: checkout:request_failures:ratio_5m > 0.02
-    for: 30m
-    labels:
-      severity: warning
-      team: platform
-    annotations:
-      summary: "Checkout API error budget burning at medium rate"
-      description: "Checkout is failing at {{ $value | humanizePercentage }} error rate over the last 30m, consuming error budget 2x faster than allowed. This would exhaust our 30-day budget in ~15 days."
-      dashboard: "https://grafana.kodekloud-records.com/d/checkout"
-      playbook: "https://wiki.kodekloud-records.com/playbooks/checkout-errors"
+  # ---------------------------------------------------------------------------
+  # Checkout SLO: 99.9% of checkout requests succeed (error budget = 0.1%)
+  # over 30 days. Burn rate = observed error ratio / 0.001.
+  #
+  # Each alert needs a long window (the problem is significant) AND a short
+  # window (it is still happening), so alerts clear quickly after a fix.
+  #   fast   14.4x  1h & 5m   budget gone in ~2 days   -> critical (page)
+  #   medium  6x    6h & 30m  budget gone in ~5 days   -> warning
+  #   slow    3x    1d & 2h   budget gone in ~10 days  -> info (ticket)
+  # Reference: Google SRE Workbook, chapter 5, "Alerting on SLOs".
+  # ---------------------------------------------------------------------------
+  - name: KodeKloud_Records_Checkout_SLOs
+    rules:
+      # Failure ratio per window. "or vector(0)" makes the ratio 0 (not "no data")
+      # when there are no 5xx responses.
+      - record: checkout:request_failures:ratio_5m
+        expr: |
+          (sum(rate(kodekloud_http_requests_total{route="/checkout", status_code=~"5.."}[5m])) or vector(0))
+          / sum(rate(kodekloud_http_requests_total{route="/checkout"}[5m]))
+        labels:
+          sli: availability
+      - record: checkout:request_failures:ratio_30m
+        expr: |
+          (sum(rate(kodekloud_http_requests_total{route="/checkout", status_code=~"5.."}[30m])) or vector(0))
+          / sum(rate(kodekloud_http_requests_total{route="/checkout"}[30m]))
+        labels:
+          sli: availability
+      - record: checkout:request_failures:ratio_1h
+        expr: |
+          (sum(rate(kodekloud_http_requests_total{route="/checkout", status_code=~"5.."}[1h])) or vector(0))
+          / sum(rate(kodekloud_http_requests_total{route="/checkout"}[1h]))
+        labels:
+          sli: availability
+      - record: checkout:request_failures:ratio_2h
+        expr: |
+          (sum(rate(kodekloud_http_requests_total{route="/checkout", status_code=~"5.."}[2h])) or vector(0))
+          / sum(rate(kodekloud_http_requests_total{route="/checkout"}[2h]))
+        labels:
+          sli: availability
+      - record: checkout:request_failures:ratio_6h
+        expr: |
+          (sum(rate(kodekloud_http_requests_total{route="/checkout", status_code=~"5.."}[6h])) or vector(0))
+          / sum(rate(kodekloud_http_requests_total{route="/checkout"}[6h]))
+        labels:
+          sli: availability
+      - record: checkout:request_failures:ratio_1d
+        expr: |
+          (sum(rate(kodekloud_http_requests_total{route="/checkout", status_code=~"5.."}[1d])) or vector(0))
+          / sum(rate(kodekloud_http_requests_total{route="/checkout"}[1d]))
+        labels:
+          sli: availability
 
-  - alert: CheckoutLatencyTooHigh
-    expr: checkout:request_latency:p95_5m > 0.5
-    for: 10m
-    labels:
-      severity: warning
-      team: platform
-    annotations:
-      summary: "Checkout API p95 latency exceeding SLO"
-      description: "95th percentile checkout latency is {{ $value | humanizeDuration }} over the last 10m, exceeding our 500ms SLO target. Customers are experiencing slow checkout processing."
-      dashboard: "https://grafana.kodekloud-records.com/d/checkout-performance"
-      playbook: "https://wiki.kodekloud-records.com/playbooks/checkout-latency"
+      - record: checkout:request_latency:p95_5m
+        expr: |
+          histogram_quantile(0.95,
+            sum(rate(kodekloud_http_request_duration_seconds_bucket{route="/checkout"}[5m])) by (le))
+        labels:
+          sli: latency
 
-  - alert: CheckoutErrorBudgetBurnSlow
-    expr: checkout:request_failures:ratio_5m > 0.005
-    for: 3h
-    labels:
-      severity: info
-      team: platform
-    annotations:
-      summary: "Checkout API error budget burning slowly"
-      description: "Checkout has a {{ $value | humanizePercentage }} error rate over the last 3h, which is 5x our SLO target. This will consume 50% of monthly error budget in ~9 days if it continues."
-      dashboard: "https://grafana.kodekloud-records.com/d/checkout"
+      - alert: CheckoutErrorBudgetBurnFast
+        expr: |
+          checkout:request_failures:ratio_1h > (14.4 * 0.001)
+          and
+          checkout:request_failures:ratio_5m > (14.4 * 0.001)
+        for: 2m
+        labels:
+          severity: critical
+          team: platform
+        annotations:
+          summary: "Checkout is burning its error budget 14x too fast"
+          description: "Checkout 5xx ratio is {{ $value | humanizePercentage }} over 1h (threshold 1.44%) and still above the threshold over 5m. At this rate the 30-day error budget is gone in about 2 days."
+          impact: "Customers are unable to complete purchases."
+          runbook: "docs/runbooks/checkout-errors.md"
+
+      - alert: CheckoutErrorBudgetBurnMedium
+        expr: |
+          checkout:request_failures:ratio_6h > (6 * 0.001)
+          and
+          checkout:request_failures:ratio_30m > (6 * 0.001)
+        for: 15m
+        labels:
+          severity: warning
+          team: platform
+        annotations:
+          summary: "Checkout is burning its error budget 6x too fast"
+          description: "Checkout 5xx ratio is {{ $value | humanizePercentage }} over 6h (threshold 0.6%) and still above the threshold over 30m. At this rate the 30-day error budget is gone in about 5 days."
+          runbook: "docs/runbooks/checkout-errors.md"
+
+      - alert: CheckoutErrorBudgetBurnSlow
+        expr: |
+          checkout:request_failures:ratio_1d > (3 * 0.001)
+          and
+          checkout:request_failures:ratio_2h > (3 * 0.001)
+        for: 1h
+        labels:
+          severity: info
+          team: platform
+        annotations:
+          summary: "Checkout is burning its error budget 3x too fast"
+          description: "Checkout 5xx ratio is {{ $value | humanizePercentage }} over 1d (threshold 0.3%). At this rate the 30-day error budget is gone in about 10 days. Open a ticket, no page needed."
+          runbook: "docs/runbooks/checkout-errors.md"
+
+      - alert: CheckoutLatencyTooHigh
+        expr: checkout:request_latency:p95_5m > 0.5
+        for: 10m
+        labels:
+          severity: warning
+          team: platform
+        annotations:
+          summary: "Checkout p95 latency is above the 500ms SLO"
+          description: "Checkout p95 latency is {{ $value | humanizeDuration }} over the last 5m, above the 0.5s target."
+          runbook: "docs/runbooks/checkout-latency.md"
 
   # CAPSTONE: SLO for [your chosen SLI] >= [your target]%
   # - alert: [YourSLI]SLOViolation
@@ -120,4 +193,3 @@ groups:
   #   annotations:
   #     summary: '[Your SLI] SLO violation'
   #     description: '[Your SLI] has dropped below [target]% over the evaluation period.'
-  #     playbook: 'https://wiki.kodekloud-records.com/playbooks/[your-sli]'

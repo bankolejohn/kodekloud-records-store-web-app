@@ -88,3 +88,29 @@ curl -X POST http://localhost:8000/products \
 ```
 
 To remove the cap, upgrade all `opentelemetry-*` packages together to a release that supports FastAPI 0.137+, then test `/products` again.
+
+## An alert never fires, or a dashboard panel shows "No data"
+
+**Cause**
+
+PromQL returns an empty result for a metric or label that doesn't exist. It is not an error, so rules show as `ok` and never fire. The usual causes are a wrong metric name (the app prefixes everything with `kodekloud_`), a wrong label (`route`, not `endpoint`), or a regex on `status_code` that doesn't match numeric values like `"500"`.
+
+**Check**
+
+```bash
+# What the app really exposes
+curl -s localhost:8000/metrics | grep kodekloud_http
+
+# Does the rule's metric exist in Prometheus? An empty result means a dead alert.
+curl -s 'localhost:9090/api/v1/query?query=count(kodekloud_http_requests_total)'
+```
+
+**Fix and prevent**
+
+Correct the names in `config/monitoring/*.yml`, then run the unit tests:
+
+```bash
+./scripts/test_alert_rules.sh
+```
+
+See [docs/alerting-fix-walkthrough.md](docs/alerting-fix-walkthrough.md) for the full method.

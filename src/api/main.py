@@ -214,6 +214,26 @@ async def metrics_middleware(request: Request, call_next):
                 component="middleware"
             ).inc()
             
+            # An unhandled exception becomes an HTTP 500 (Starlette's outer
+            # ServerErrorMiddleware builds the response after we re-raise).
+            # Record it in the golden-signal metrics, otherwise crashed
+            # requests are invisible to traffic, error and latency alerts.
+            duration = time.time() - start_time
+            http_requests_total.labels(
+                method=method,
+                route=route,
+                status_code=500
+            ).inc()
+            http_request_duration_seconds.labels(
+                method=method,
+                route=route
+            ).observe(duration)
+            http_errors_total.labels(
+                method=method,
+                route=route,
+                error_code=get_error_class(500)
+            ).inc()
+            
             # Get trace context for logging
             span_context = span.get_span_context()
             trace_id = format(span_context.trace_id, "032x") if span_context.is_valid else None

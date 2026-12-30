@@ -2,6 +2,8 @@
 
 A comprehensive demo application for learning and practicing **SRE**, **observability**, and **incident management** concepts. This project simulates a record store e-commerce application with integrated observability tools for metrics, logs, and distributed tracing.
 
+> **Replicating the full lab (docker-compose, then EKS with Terraform, then teardown)?** Switch to the `kubernetes-eks` branch and follow `docs/REPLICATE.md`.
+
 ## 🎯 Overview
 
 The KodeKloud Records Store application demonstrates a complete observability solution built on modern best practices. It serves as a hands-on learning environment for:
@@ -157,14 +159,16 @@ cd kodekloud-records-store-web-app
 
 #### 2. Set Up Environment Variables
 ```bash
-# Run the environment setup script (creates .env.dev with safe defaults)
-./deploy/environments/setup-local-env.sh
-
-# Verify the environment file was created
+# The repo already includes a root .env.dev with throwaway dev passwords.
 cat .env.dev
+
+# Optional: generate a fresh copy from the template instead. This writes
+# deploy/environments/.env.dev (not the root file), so then use
+# --env-file deploy/environments/.env.dev in the commands below.
+./deploy/environments/setup-local-env.sh
 ```
 
-The setup script creates a `.env.dev` file with these defaults:
+Both files use these development defaults (never put real passwords in them):
 - Database: `dev_user` / `dev_password_123` 
 - Grafana: `admin` / `dev_admin_123`
 - Service name: `kodekloud-record-store-api-dev`

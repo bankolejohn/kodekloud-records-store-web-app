@@ -4,7 +4,10 @@ metadata:
   name: worker
   namespace: records
 spec:
-  replicas: 1
+  # 3 replicas: each pod (--concurrency=2) handles about 0.63 orders/s, and the
+  # traffic generator sends about 1.3/s. With 1 replica the queue grew without
+  # limit (see docs/postmortems/2026-12-30-order-processing-backlog.md).
+  replicas: 3
   selector:
     matchLabels: { app: worker }
   template:

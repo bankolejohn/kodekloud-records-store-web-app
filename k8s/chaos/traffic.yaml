@@ -1,0 +1,35 @@
+# Steady synthetic traffic from inside the cluster, so SLIs have data and
+# alerts behave as they would under real load. About 2 checkouts and 2 product
+# reads per second. Stop it with:
+#   kubectl -n records scale deploy/traffic --replicas=0
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: traffic
+  namespace: records
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: traffic }
+  template:
+    metadata:
+      labels: { app: traffic }
+    spec:
+      containers:
+        - name: traffic
+          image: curlimages/curl:8.11.1
+          command: ["/bin/sh", "-c"]
+          args:
+            - |
+              # Make sure product 1 exists (ignore errors if it already does).
+              curl -s -o /dev/null -X POST http://api:8000/products \
+                -H 'Content-Type: application/json' -d '{"name":"Abbey Road","price":25.99}'
+              while true; do
+                curl -s -o /dev/null -m 5 -X POST http://api:8000/checkout \
+                  -H 'Content-Type: application/json' -d '{"product_id":1,"quantity":1}'
+                curl -s -o /dev/null -m 5 http://api:8000/products
+                sleep 0.5
+              done
+          resources:
+            requests: { cpu: 10m, memory: 16Mi }
+            limits: { memory: 32Mi }

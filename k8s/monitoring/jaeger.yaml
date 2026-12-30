@@ -29,7 +29,9 @@ spec:
     spec:
       containers:
         - name: jaeger
-          image: jaegertracing/jaeger:2.23.0
+          # 2.20.0, not 2.23: 2.23 returns 404 on the legacy /api/* query
+          # endpoints, which Grafana's Jaeger data source still uses.
+          image: jaegertracing/jaeger:2.20.0
           ports:
             - containerPort: 16686
             - containerPort: 4317

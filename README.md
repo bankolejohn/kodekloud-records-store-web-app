@@ -2,6 +2,10 @@
 
 A comprehensive demo application for learning and practicing **SRE**, **observability**, and **incident management** concepts. This project simulates a record store e-commerce application with integrated observability tools for metrics, logs, and distributed tracing.
 
+## ☸️ Kubernetes (EKS) version
+
+This branch also runs the app and the full observability stack on Amazon EKS with Terraform, Helm and the Prometheus Operator. See [docs/kubernetes-eks-guide.md](docs/kubernetes-eks-guide.md) to build it, tear it down, and practice incidents. Worked examples: [docs/postmortems/](docs/postmortems/). Runbooks: [docs/runbooks/](docs/runbooks/).
+
 ## 🎯 Overview
 
 The KodeKloud Records Store application demonstrates a complete observability solution built on modern best practices. It serves as a hands-on learning environment for:

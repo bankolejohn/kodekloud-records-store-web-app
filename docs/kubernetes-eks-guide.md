@@ -101,7 +101,7 @@ Delivered alerts: `kubectl -n monitoring logs -f deploy/alert-receiver`.
 
 - **Terraform modules (`terraform-aws-modules/vpc`, `/eks`)**: what most companies use, instead of hand-writing about 60 resources.
 - **API endpoint restricted to your IP.** If your IP changes (it did during setup), `kubectl` times out. Add the new IP to `terraform.tfvars` and run `terraform apply -target='module.eks.aws_eks_cluster.this[0]'`.
-- **One NAT gateway**: saves about $65/month. Production uses one per AZ.
+- **One NAT gateway** instead of one per AZ: saves about $32/month (one gateway at $0.045/hour). Production uses one per AZ so a single AZ failure doesn't cut off outbound traffic for the others.
 - **EBS CSI driver with EKS Pod Identity**: only the driver's service account gets EBS permissions, not every pod on the node.
 - **Postgres and RabbitMQ in the cluster**: cheap and quick. Production normally uses RDS and Amazon MQ for backups, failover and patching.
 - **Loki single binary on a disk, Jaeger in memory**: smallest working setup. Production uses S3-backed Loki and Tempo (or Jaeger with a real database).

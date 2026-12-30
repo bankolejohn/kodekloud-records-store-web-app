@@ -129,6 +129,14 @@ aws eks list-clusters
 
 Both should return empty lists.
 
+**Teardown record (2026-12-30):**
+
+1. Deleting the namespaces removed the 4 Kubernetes-created EBS volumes (Prometheus 20Gi, Loki 10Gi, Postgres 5Gi, RabbitMQ 2Gi). The PVs had reclaim policy `Delete`, so the EBS CSI driver deleted the disks while it was still running.
+2. `terraform destroy` removed 60 resources, and the state was empty afterwards.
+3. Checked afterwards, all empty: EKS clusters, EC2 instances, EBS volumes, NAT gateways, Elastic IPs, the VPC, the ECR repo, load balancers, the CloudWatch log group, the KMS alias and the IAM roles.
+
+No load balancers existed (port-forward only), so nothing blocked the VPC deletion. With an Ingress or a `LoadBalancer` Service, delete those first: the load balancers they create keep the VPC's subnets in use and `terraform destroy` fails on the VPC.
+
 ## 7. Gotchas found while building this
 
 | Symptom | Cause | Fix |
@@ -140,6 +148,7 @@ Both should return empty lists.
 | No traces | OTLP endpoint hardcoded to `jaeger:4317` | Read `OTEL_EXPORTER_OTLP_ENDPOINT` |
 | Grafana Jaeger data source: 404 | Jaeger 2.23 dropped the legacy `/api/*` endpoints | Jaeger 2.20.0 |
 | `kubectl` times out after a network drop | Your public IP changed | Section 5, "API endpoint" |
+| Namespace stuck in `Terminating` during teardown | `Prometheus` and `Alertmanager` objects carry a finalizer that only the Prometheus Operator removes. Deleting the namespace deleted the operator before it could clean up. | Run the `helm uninstall` step **before** deleting the namespaces (section 6). If the cluster is being destroyed anyway it doesn't matter: the stuck objects go with it and hold no AWS resources. |
 | Port-forward stops working after a rollout | `port-forward svc/x` connects to one pod, which was replaced | Restart `k8s/port-forward.sh` |
 
 The full story of the first three is in [postmortems/2026-12-30-first-eks-deploy.md](postmortems/2026-12-30-first-eks-deploy.md).

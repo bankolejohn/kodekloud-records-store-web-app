@@ -1,0 +1,106 @@
+# kube-prometheus-stack: Prometheus Operator, Prometheus, Alertmanager, Grafana,
+# node-exporter, kube-state-metrics and a set of default Kubernetes alerts.
+
+prometheus:
+  prometheusSpec:
+    # By default the operator only picks up ServiceMonitors/rules carrying this
+    # Helm release's labels. Setting these to false makes it pick up every
+    # ServiceMonitor, PodMonitor, Probe and PrometheusRule in the cluster.
+    serviceMonitorSelectorNilUsesHelmValues: false
+    podMonitorSelectorNilUsesHelmValues: false
+    probeSelectorNilUsesHelmValues: false
+    ruleSelectorNilUsesHelmValues: false
+    retention: 3d
+    resources:
+      requests: { cpu: 250m, memory: 1Gi }
+      limits: { memory: 2Gi }
+    storageSpec:
+      volumeClaimTemplate:
+        spec:
+          accessModes: ["ReadWriteOnce"]
+          resources:
+            requests:
+              storage: 20Gi
+
+alertmanager:
+  alertmanagerSpec:
+    resources:
+      requests: { cpu: 10m, memory: 64Mi }
+  # Same routing as config/monitoring/alertmanager.yml, delivered to the
+  # in-cluster alert-receiver. Watchdog and InfoInhibitor are built-in
+  # kube-prometheus-stack alerts that are always firing by design, so they go
+  # to a "null" receiver.
+  config:
+    global:
+      resolve_timeout: 5m
+    route:
+      group_by: ['alertname', 'namespace']
+      group_wait: 30s
+      group_interval: 5m
+      repeat_interval: 1h
+      receiver: default
+      routes:
+        - matchers: ['alertname=~"Watchdog|InfoInhibitor"']
+          receiver: 'null'
+        - matchers: ['severity="critical"']
+          receiver: critical-alerts
+          group_wait: 10s
+          repeat_interval: 30m
+    receivers:
+      - name: 'null'
+      - name: default
+        webhook_configs:
+          - url: http://alert-receiver.monitoring.svc:5001/webhook
+            send_resolved: true
+      - name: critical-alerts
+        webhook_configs:
+          - url: http://alert-receiver.monitoring.svc:5001/webhook/critical
+            send_resolved: true
+    inhibit_rules:
+      - source_matchers: ['severity="critical"']
+        target_matchers: ['severity="warning"']
+        equal: ['alertname', 'namespace']
+
+grafana:
+  # Password comes from the "grafana-admin" Secret created by k8s/deploy.sh.
+  admin:
+    existingSecret: grafana-admin
+    userKey: admin-user
+    passwordKey: admin-password
+  sidecar:
+    dashboards:
+      enabled: true
+      label: grafana_dashboard
+      labelValue: "1"
+      searchNamespace: ALL
+      # Put the app dashboards in a folder named by this annotation.
+      folderAnnotation: grafana_folder
+      provider:
+        foldersFromFilesStructure: true
+  additionalDataSources:
+    - name: Loki
+      uid: loki
+      type: loki
+      url: http://loki.monitoring.svc:3100
+      jsonData:
+        # Turn trace_id in JSON log lines into a link to the trace in Jaeger.
+        derivedFields:
+          - name: TraceID
+            matcherRegex: '"trace_id":\s*"(\w+)"'
+            datasourceUid: jaeger
+            url: '$${__value.raw}'
+    - name: Jaeger
+      uid: jaeger
+      type: jaeger
+      url: http://jaeger.monitoring.svc:16686
+
+# EKS runs the control plane for you, so these components can't be scraped.
+# Disabling them avoids permanently-firing "target down" alerts.
+kubeControllerManager:
+  enabled: false
+kubeScheduler:
+  enabled: false
+kubeEtcd:
+  enabled: false
+kubeProxy:
+  enabled: false

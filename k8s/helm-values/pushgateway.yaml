@@ -1,0 +1,9 @@
+# Receives the metrics the Celery worker pushes (see src/api/worker.py).
+serviceMonitor:
+  enabled: true
+  # Keep the job/instance/pid labels the worker pushed, instead of replacing
+  # them with the Pushgateway's own.
+  honorLabels: true
+resources:
+  requests: { cpu: 10m, memory: 32Mi }
+  limits: { memory: 128Mi }

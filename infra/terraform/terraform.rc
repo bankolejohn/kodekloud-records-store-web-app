@@ -1,0 +1,7 @@
+# Project CLI config. Use with: export TF_CLI_CONFIG_FILE="$PWD/terraform.rc"
+# Why: an old provider in ~/.terraform.d/plugins makes Terraform treat that folder
+# as the only source for that provider ("implied local mirror"), so newer versions
+# can't be found. This forces direct download from the registry.
+provider_installation {
+  direct {}
+}

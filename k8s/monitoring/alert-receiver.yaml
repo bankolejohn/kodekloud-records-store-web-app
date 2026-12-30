@@ -1,0 +1,43 @@
+# Same tiny webhook receiver as in docker-compose: prints every alert that
+# Alertmanager delivers. View with: kubectl -n monitoring logs -f deploy/alert-receiver
+# The script is loaded into a ConfigMap by k8s/deploy.sh from
+# deploy/alert-receiver/receiver.py, so there is one copy of the code.
+apiVersion: v1
+kind: Service
+metadata:
+  name: alert-receiver
+  namespace: monitoring
+spec:
+  selector: { app: alert-receiver }
+  ports:
+    - { name: http, port: 5001 }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: alert-receiver
+  namespace: monitoring
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: alert-receiver }
+  template:
+    metadata:
+      labels: { app: alert-receiver }
+    spec:
+      containers:
+        - name: receiver
+          image: python:3.12-slim-bookworm
+          command: ["python", "-u", "/app/receiver.py"]
+          ports:
+            - containerPort: 5001
+          resources:
+            requests: { cpu: 10m, memory: 32Mi }
+            limits: { memory: 64Mi }
+          volumeMounts:
+            - name: code
+              mountPath: /app
+      volumes:
+        - name: code
+          configMap:
+            name: alert-receiver-code

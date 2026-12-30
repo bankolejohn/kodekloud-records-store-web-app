@@ -1,0 +1,56 @@
+# ServiceMonitors tell the Prometheus Operator what to scrape. They replace the
+# scrape_configs in config/monitoring/prometheus.yml. The "job" label is set to
+# match the job names the alert rules and dashboards already use.
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: api
+  namespace: records
+spec:
+  selector:
+    matchLabels: { app: api }
+  endpoints:
+    - port: http
+      path: /metrics
+      interval: 15s
+      relabelings:
+        - targetLabel: job
+          replacement: kodekloud-record-store-api
+---
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: rabbitmq
+  namespace: records
+spec:
+  selector:
+    matchLabels: { app: rabbitmq }
+  endpoints:
+    # Per-queue metrics; the plain /metrics only has totals across all queues.
+    - port: metrics
+      path: /metrics/detailed
+      params:
+        family: [queue_coarse_metrics, queue_consumer_count]
+      interval: 15s
+      relabelings:
+        - targetLabel: job
+          replacement: rabbitmq
+---
+# Black-box probe of the API from inside the cluster, like a user would call it.
+apiVersion: monitoring.coreos.com/v1
+kind: Probe
+metadata:
+  name: api-health
+  namespace: monitoring
+spec:
+  jobName: blackbox-health
+  interval: 15s
+  module: http_2xx
+  prober:
+    url: blackbox-prometheus-blackbox-exporter.monitoring.svc:9115
+  targets:
+    staticConfig:
+      static:
+        - http://api.records.svc:8000/health
+      labels:
+        endpoint: /health

@@ -1,0 +1,20 @@
+# Non-secret settings shared by api and worker.
+# Secrets (Postgres password) live in the "records-db" Secret, created by
+# k8s/deploy.sh from a random value. They are never committed.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: records-config
+  namespace: records
+data:
+  POSTGRES_HOST: postgres
+  POSTGRES_DB: kodekloud_records
+  RABBITMQ_HOST: rabbitmq
+  PROMETHEUS_PUSHGATEWAY: pushgateway-prometheus-pushgateway.monitoring.svc:9091
+  OTEL_EXPORTER_OTLP_ENDPOINT: http://jaeger.monitoring.svc:4317
+  OTEL_EXPORTER_OTLP_PROTOCOL: grpc
+  OTEL_TRACES_SAMPLER: parentbased_always_on
+  PYTHONPATH: /app/src
+  LOG_LEVEL: INFO
+  DEBUG: "false"
+  ENVIRONMENT: eks-lab

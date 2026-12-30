@@ -1,0 +1,74 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: api
+  namespace: records
+  labels: { app: api }
+spec:
+  selector: { app: api }
+  ports:
+    - name: http
+      port: 8000
+      targetPort: 8000
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: api
+  namespace: records
+spec:
+  replicas: 2
+  selector:
+    matchLabels: { app: api }
+  strategy:
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  template:
+    metadata:
+      labels: { app: api }
+    spec:
+      # Spread replicas across nodes so one node failure doesn't take out the API.
+      # Kubernetes injects <SERVICE>_PORT=tcp://ip:port variables for every
+      # Service. The "postgres" Service creates POSTGRES_PORT=tcp://..., which
+      # overrides what the app expects (a port number) and crashes it.
+      # DNS (postgres.records.svc) is the way to find Services, so turn these off.
+      enableServiceLinks: false
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels: { app: api }
+      containers:
+        - name: api
+          image: APP_IMAGE # replaced by k8s/deploy.sh with the ECR image
+          ports:
+            - name: http
+              containerPort: 8000
+          envFrom:
+            - configMapRef: { name: records-config }
+          env:
+            - name: OTEL_SERVICE_NAME
+              value: kodekloud-record-store-api
+            - name: POSTGRES_USER
+              valueFrom: { secretKeyRef: { name: records-db, key: POSTGRES_USER } }
+            - name: POSTGRES_PASSWORD
+              valueFrom: { secretKeyRef: { name: records-db, key: POSTGRES_PASSWORD } }
+          # Readiness: stop sending traffic to a pod that can't serve.
+          # Liveness: restart a pod that is stuck. Both use /health, which does
+          # not touch the database, so a DB outage doesn't restart-loop the API.
+          readinessProbe:
+            httpGet: { path: /health, port: http }
+            periodSeconds: 5
+            failureThreshold: 3
+          livenessProbe:
+            httpGet: { path: /health, port: http }
+            initialDelaySeconds: 15
+            periodSeconds: 10
+            failureThreshold: 3
+          resources:
+            requests: { cpu: 100m, memory: 192Mi }
+            limits: { memory: 512Mi }
+          securityContext:
+            allowPrivilegeEscalation: false

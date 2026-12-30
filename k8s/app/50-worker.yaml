@@ -1,0 +1,45 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: worker
+  namespace: records
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: worker }
+  template:
+    metadata:
+      labels: { app: worker }
+    spec:
+      # Kubernetes injects <SERVICE>_PORT=tcp://ip:port variables for every
+      # Service. The "postgres" Service creates POSTGRES_PORT=tcp://..., which
+      # overrides what the app expects (a port number) and crashes it.
+      # DNS (postgres.records.svc) is the way to find Services, so turn these off.
+      enableServiceLinks: false
+      containers:
+        - name: worker
+          image: APP_IMAGE # replaced by k8s/deploy.sh with the ECR image
+          command: ["celery", "-A", "api.worker", "worker", "--loglevel=info", "--concurrency=2"]
+          envFrom:
+            - configMapRef: { name: records-config }
+          env:
+            - name: OTEL_SERVICE_NAME
+              value: kodekloud-record-store-worker
+            - name: POSTGRES_USER
+              valueFrom: { secretKeyRef: { name: records-db, key: POSTGRES_USER } }
+            - name: POSTGRES_PASSWORD
+              valueFrom: { secretKeyRef: { name: records-db, key: POSTGRES_PASSWORD } }
+          # Celery has no HTTP endpoint; "inspect ping" asks this worker over
+          # the broker whether it is alive and consuming.
+          livenessProbe:
+            exec:
+              command: ["sh", "-c", "celery -A api.worker inspect ping -d celery@$HOSTNAME --timeout 10"]
+            initialDelaySeconds: 60
+            periodSeconds: 60
+            timeoutSeconds: 30
+            failureThreshold: 3
+          resources:
+            requests: { cpu: 100m, memory: 256Mi }
+            limits: { memory: 768Mi }
+          securityContext:
+            allowPrivilegeEscalation: false

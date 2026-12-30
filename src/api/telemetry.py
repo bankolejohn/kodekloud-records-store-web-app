@@ -1,3 +1,4 @@
+from urllib.parse import urlparse
 from opentelemetry import trace
 from opentelemetry.exporter.otlp.proto.grpc.trace_exporter import OTLPSpanExporter
 from opentelemetry.sdk.resources import Resource
@@ -69,12 +70,19 @@ def setup_telemetry(service_name=None):
         logger.info(f"⚠️ Telemetry already initialized, ignoring setup for {actual_service_name}")
         return False
     
-    # Test network connectivity to Jaeger
+    # Read the collector address from the standard OTel variable, so the same
+    # image works in docker-compose (jaeger:4317) and Kubernetes
+    # (jaeger.monitoring.svc:4317).
+    otlp_endpoint = os.getenv("OTEL_EXPORTER_OTLP_ENDPOINT", "http://jaeger:4317")
+    parsed = urlparse(otlp_endpoint if "://" in otlp_endpoint else f"http://{otlp_endpoint}")
+    otlp_host, otlp_port = parsed.hostname, parsed.port or 4317
+
+    # Test network connectivity to the OTLP endpoint
     try:
-        logger.info(f"🌐 Testing network connectivity to Jaeger OTLP endpoint...")
+        logger.info(f"🌐 Testing network connectivity to OTLP endpoint {otlp_host}:{otlp_port}...")
         s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         s.settimeout(1)
-        s.connect(("jaeger", 4317))  # OTLP gRPC port
+        s.connect((otlp_host, otlp_port))  # OTLP gRPC port
         s.close()
         logger.info("✅ Network connection to Jaeger OTLP endpoint successful")
     except Exception as e:
@@ -86,7 +94,7 @@ def setup_telemetry(service_name=None):
         resource = Resource.create({
             "service.name": actual_service_name,
             "service.instance.id": socket.gethostname(),
-            "deployment.environment": "development"
+            "deployment.environment": os.getenv("ENVIRONMENT", "development")
         })
         
         provider = TracerProvider(resource=resource)
@@ -94,7 +102,7 @@ def setup_telemetry(service_name=None):
         logger.info(f"🔌 Configuring OTLP Exporter")
         # Use OTLP gRPC exporter
         otlp_exporter = OTLPSpanExporter(
-            endpoint="jaeger:4317",
+            endpoint=f"{otlp_host}:{otlp_port}",
             insecure=True
         )
         

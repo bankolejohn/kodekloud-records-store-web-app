@@ -1,0 +1,12 @@
+# Blackbox exporter for the api-health Probe (k8s/monitoring/servicemonitors.yaml).
+config:
+  modules:
+    http_2xx:
+      prober: http
+      timeout: 5s
+      http:
+        valid_status_codes: [200]
+        preferred_ip_protocol: ip4
+resources:
+  requests: { cpu: 10m, memory: 32Mi }
+  limits: { memory: 64Mi }

@@ -2,13 +2,11 @@
 
 A comprehensive demo application for learning and practicing **SRE**, **observability**, and **incident management** concepts. This project simulates a record store e-commerce application with integrated observability tools for metrics, logs, and distributed tracing.
 
-<<<<<<< HEAD
+> **Replicating the full lab (docker-compose, then EKS with Terraform, then teardown)?** Start with [docs/REPLICATE.md](docs/REPLICATE.md).
+
 ## ☸️ Kubernetes (EKS) version
 
 This branch also runs the app and the full observability stack on Amazon EKS with Terraform, Helm and the Prometheus Operator. See [docs/kubernetes-eks-guide.md](docs/kubernetes-eks-guide.md) to build it, tear it down, and practice incidents, and [docs/kubernetes-migration-walkthrough.md](docs/kubernetes-migration-walkthrough.md) for what was done at each step, how, and why. Worked examples: [docs/postmortems/](docs/postmortems/). Runbooks: [docs/runbooks/](docs/runbooks/).
-=======
-> **Replicating the full lab (docker-compose, then EKS with Terraform, then teardown)?** Start with [docs/REPLICATE.md](docs/REPLICATE.md).
->>>>>>> main
 
 ## 🎯 Overview
 

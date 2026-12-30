@@ -20,6 +20,14 @@ scrape_configs:
 #    static_configs:
 #      - targets: ['worker:8000']
 
+  # Per-queue RabbitMQ metrics (queue depth, consumer count). The plain /metrics
+  # endpoint only gives totals across all queues, which would mix in unused queues.
+  - job_name: 'rabbitmq'
+    metrics_path: '/metrics/detailed'
+    params:
+      family: ['queue_coarse_metrics', 'queue_consumer_count']
+    static_configs:
+      - targets: ['rabbitmq:15692']
   - job_name: 'pushgateway'
     honor_labels: true
     static_configs:

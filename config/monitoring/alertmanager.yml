@@ -1,4 +1,6 @@
-# Uncomment this to use Alertmanager
+# Alerts go to the local alert-receiver container (see docker-compose.yaml),
+# which prints them: docker-compose logs -f alert-receiver
+# To send to Slack instead, see docs/alertmanager-receivers.md
 global:
   resolve_timeout: 5m
 
@@ -21,12 +23,12 @@ route:
 receivers:
   - name: 'default'
     webhook_configs:
-      - url: 'http://host.docker.internal:5001/webhook'
+      - url: 'http://alert-receiver:5001/webhook'
         send_resolved: true
 
   - name: 'critical-alerts'
     webhook_configs:
-      - url: 'http://host.docker.internal:5001/webhook/critical'
+      - url: 'http://alert-receiver:5001/webhook/critical'
         send_resolved: true
 
 inhibit_rules:

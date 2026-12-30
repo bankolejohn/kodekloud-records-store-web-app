@@ -282,6 +282,103 @@ tests:
               runbook: "docs/runbooks/checkout-latency.md"
 
   # ---------------------------------------------------------------------------
+  # Background worker alerts.
+  # ---------------------------------------------------------------------------
+  - name: CeleryWorkerNoConsumers fires when the celery queue loses its consumer
+    interval: 1m
+    input_series:
+      - series: 'rabbitmq_detailed_queue_consumers{vhost="/",queue="celery"}'
+        values: '1+0x3 0+0x10'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: CeleryWorkerNoConsumers
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              team: platform
+              vhost: "/"
+              queue: celery
+            exp_annotations:
+              summary: "No worker is consuming the celery queue"
+              description: "The celery queue has had no consumers for 2 minutes. Orders are accepted by the API but never processed."
+              runbook: "docs/runbooks/worker.md"
+
+  - name: CeleryWorkerNoConsumers ignores unused queues with no consumers
+    interval: 1m
+    input_series:
+      - series: 'rabbitmq_detailed_queue_consumers{vhost="/",queue="celery"}'
+        values: '1+0x15'
+      - series: 'rabbitmq_detailed_queue_consumers{vhost="/",queue="some-unused-queue"}'
+        values: '0+0x15'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: CeleryWorkerNoConsumers
+        exp_alerts: []
+
+  - name: CeleryQueueBacklog fires when messages pile up
+    interval: 1m
+    input_series:
+      - series: 'rabbitmq_detailed_queue_messages_ready{vhost="/",queue="celery"}'
+        values: '0+20x30'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: CeleryQueueBacklog
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              team: platform
+              vhost: "/"
+              queue: celery
+            exp_annotations:
+              summary: "Backlog on the celery queue"
+              description: "400 messages have been waiting on the celery queue for 5 minutes. The worker is too slow or stuck."
+              runbook: "docs/runbooks/worker.md"
+
+  - name: CeleryQueueBacklog stays quiet on a small queue
+    interval: 1m
+    input_series:
+      - series: 'rabbitmq_detailed_queue_messages_ready{vhost="/",queue="celery"}'
+        values: '5+0x30'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: CeleryQueueBacklog
+        exp_alerts: []
+
+  - name: CeleryTaskFailureRate fires and combines per-process series
+    interval: 1m
+    input_series:
+      # Two worker processes (pid label), as pushed by worker.py.
+      - series: 'celery_tasks_total{job="celery_worker",instance="w1",pid="10",task_name="process_order",status="failed"}'
+        values: '0+3x30'
+      - series: 'celery_tasks_total{job="celery_worker",instance="w1",pid="11",task_name="process_order",status="failed"}'
+        values: '0+3x30'
+      - series: 'celery_tasks_total{job="celery_worker",instance="w1",pid="10",task_name="process_order",status="success"}'
+        values: '0+27x30'
+      - series: 'celery_tasks_total{job="celery_worker",instance="w1",pid="11",task_name="process_order",status="success"}'
+        values: '0+27x30'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: CeleryTaskFailureRate
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              team: platform
+            exp_annotations:
+              summary: "More than 5% of background tasks are failing"
+              description: "10% of Celery tasks failed over the last 10 minutes. Customers may see a successful checkout while their order is not created."
+              runbook: "docs/runbooks/worker.md"
+
+  - name: CeleryTaskFailureRate stays quiet when tasks succeed
+    interval: 1m
+    input_series:
+      - series: 'celery_tasks_total{job="celery_worker",instance="w1",pid="10",task_name="process_order",status="success"}'
+        values: '0+30x30'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: CeleryTaskFailureRate
+        exp_alerts: []
+
+  # ---------------------------------------------------------------------------
   # Recording rules: check the SLI numbers dashboards and alerts build on.
   # ---------------------------------------------------------------------------
   - name: sli:error_rate:ratio_5m counts 5xx only and excludes probe routes

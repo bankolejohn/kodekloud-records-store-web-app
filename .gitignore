@@ -68,3 +68,5 @@ coverage.xml
 # Temporary files
 *.tmp
 *.temp
+# Secrets for Alertmanager receivers (Slack webhook URL, SMTP password)
+config/monitoring/secrets/

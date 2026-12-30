@@ -143,8 +143,21 @@ services:
     restart: always
     ports:
       - "9093:9093"
+    depends_on:
+      - alert-receiver
     volumes:
       - ./config/monitoring/alertmanager.yml:/etc/alertmanager/alertmanager.yml
+    networks:
+      - kodekloud-record-store-net
+  # Local webhook receiver that prints the alerts Alertmanager sends.
+  # Swap for Slack/email in production: see docs/alertmanager-receivers.md
+  alert-receiver:
+    image: python:3.12-slim-bookworm
+    container_name: kodekloud-record-store-alert-receiver
+    restart: always
+    command: ["python", "-u", "/app/receiver.py"]
+    volumes:
+      - ./deploy/alert-receiver/receiver.py:/app/receiver.py:ro
     networks:
       - kodekloud-record-store-net
 

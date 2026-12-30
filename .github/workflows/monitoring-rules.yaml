@@ -1,0 +1,54 @@
+name: Monitoring Rules
+
+# Validates and unit-tests the Prometheus alert and recording rules, so a rename
+# in the app (or a typo in a rule) cannot silently disable an alert.
+on:
+  pull_request:
+    paths:
+      - "config/monitoring/**"
+      - "scripts/test_alert_rules.sh"
+      - ".github/workflows/monitoring-rules.yaml"
+  push:
+    branches:
+      - main
+    paths:
+      - "config/monitoring/**"
+      - "scripts/test_alert_rules.sh"
+      - ".github/workflows/monitoring-rules.yaml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  promtool:
+    runs-on: ubuntu-latest
+    env:
+      # Pinned by digest for reproducible runs (promtool 3.16.0 at time of writing).
+      # Update deliberately when you want a newer promtool.
+      PROMETHEUS_IMAGE: prom/prometheus@sha256:e04987641b57704f408e31f6373ba4138ecf27cb4a165d24aabb6c38fddd0f06
+      ALERTMANAGER_IMAGE: prom/alertmanager@sha256:e638797febd034838eca8b98cdbd46f951e9bf7f178777aa8669167406a9946c
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check rule syntax and run unit tests
+        run: ./scripts/test_alert_rules.sh
+
+      - name: Check Prometheus config
+        run: |
+          docker run --rm --entrypoint promtool \
+            -v "$PWD/config/monitoring:/etc/prometheus:ro" \
+            "$PROMETHEUS_IMAGE" check config /etc/prometheus/prometheus.yml
+
+      - name: Check Alertmanager configs
+        run: |
+          # The Slack example reads its webhook URL from a file, so give it a dummy one.
+          mkdir -p "$RUNNER_TEMP/secrets"
+          echo "https://hooks.slack.test/dummy" > "$RUNNER_TEMP/secrets/slack_webhook_url"
+          for f in alertmanager.yml alertmanager.slack.example.yml; do
+            echo "== $f"
+            docker run --rm --entrypoint amtool \
+              -v "$PWD/config/monitoring/$f:/etc/alertmanager/alertmanager.yml:ro" \
+              -v "$RUNNER_TEMP/secrets:/etc/alertmanager/secrets:ro" \
+              "$ALERTMANAGER_IMAGE" check-config /etc/alertmanager/alertmanager.yml
+          done

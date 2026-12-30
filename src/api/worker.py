@@ -5,7 +5,7 @@ import json
 import logging
 import pika
 from time import sleep, time
-from prometheus_client import Counter, Histogram, push_to_gateway
+from prometheus_client import REGISTRY, Counter, Histogram, push_to_gateway
 import socket
 from api.telemetry import setup_telemetry, get_tracer
 from opentelemetry.instrumentation.celery import CeleryInstrumentor
@@ -88,10 +88,15 @@ def push_metrics():
     """Push metrics to Prometheus Pushgateway"""
     try:
         hostname = socket.gethostname()
+        # Celery's prefork pool runs tasks in child processes, each with its own
+        # copy of the counters. Without the pid in the grouping key, every child
+        # overwrites the others' pushed values and counters jump backwards.
+        # Query with sum(...) to combine them.
         push_to_gateway(
-            PROMETHEUS_PUSHGATEWAY, 
+            PROMETHEUS_PUSHGATEWAY,
             job='celery_worker',
-            grouping_keys={'instance': hostname}
+            registry=REGISTRY,
+            grouping_key={'instance': hostname, 'pid': str(os.getpid())}
         )
         logger.debug("Metrics pushed to Pushgateway")
     except Exception as e:

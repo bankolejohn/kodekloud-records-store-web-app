@@ -180,6 +180,51 @@ groups:
           description: "Checkout p95 latency is {{ $value | humanizeDuration }} over the last 5m, above the 0.5s target."
           runbook: "docs/runbooks/checkout-latency.md"
 
+  # ---------------------------------------------------------------------------
+  # Background worker (Celery). The API returns 200 to the customer as soon as
+  # the job is queued, so a dead or failing worker is invisible to API alerts.
+  # Metrics: queue depth and consumers come from RabbitMQ (scraped), task counts
+  # are pushed by the worker to the Pushgateway (one series per worker process).
+  # ---------------------------------------------------------------------------
+  - name: Worker Alerts
+    rules:
+      - alert: CeleryWorkerNoConsumers
+        expr: rabbitmq_detailed_queue_consumers{queue="celery"} == 0
+        for: 2m
+        labels:
+          severity: critical
+          team: platform
+        annotations:
+          summary: "No worker is consuming the {{ $labels.queue }} queue"
+          description: "The {{ $labels.queue }} queue has had no consumers for 2 minutes. Orders are accepted by the API but never processed."
+          runbook: "docs/runbooks/worker.md"
+
+      - alert: CeleryQueueBacklog
+        expr: rabbitmq_detailed_queue_messages_ready{queue="celery"} > 100
+        for: 5m
+        labels:
+          severity: warning
+          team: platform
+        annotations:
+          summary: "Backlog on the {{ $labels.queue }} queue"
+          description: "{{ $value }} messages have been waiting on the {{ $labels.queue }} queue for 5 minutes. The worker is too slow or stuck."
+          runbook: "docs/runbooks/worker.md"
+
+      - alert: CeleryTaskFailureRate
+        expr: |
+          sum(increase(celery_tasks_total{status="failed"}[10m]))
+          /
+          sum(increase(celery_tasks_total[10m]))
+          > 0.05
+        for: 5m
+        labels:
+          severity: critical
+          team: platform
+        annotations:
+          summary: "More than 5% of background tasks are failing"
+          description: "{{ $value | humanizePercentage }} of Celery tasks failed over the last 10 minutes. Customers may see a successful checkout while their order is not created."
+          runbook: "docs/runbooks/worker.md"
+
   # CAPSTONE: SLO for [your chosen SLI] >= [your target]%
   # - alert: [YourSLI]SLOViolation
   #   expr: |

@@ -142,7 +142,9 @@ Expected after about 3 minutes of failing traffic: `HighErrorRate` and `Checkout
 
 ## 7. Known limitations and next steps
 
-- Alertmanager delivers to `http://host.docker.internal:5001/webhook`, where nothing is listening. Alerts reach Alertmanager but go nowhere. Next step: point it at a real receiver (Slack, email, PagerDuty).
-- The `promtool` tests are not yet part of CI. Add `./scripts/test_alert_rules.sh` as a workflow step.
-- The worker's metrics are not scraped (its job is commented out in `prometheus.yml`), so there are no alerts for the worker or the queue.
+- ~~Alertmanager delivers to an address nothing listens on.~~ Fixed: local `alert-receiver` plus an opt-in Slack config.
+- ~~The `promtool` tests are not part of CI.~~ Fixed: `.github/workflows/monitoring-rules.yaml`.
+- ~~No alerts for the worker or the queue.~~ Fixed. The real cause was that the worker's metrics push failed on every call; the scrape job is off on purpose.
+
+All three are explained in [worker-ci-alerting-walkthrough.md](worker-ci-alerting-walkthrough.md).
 - The 3-day window of the original SRE Workbook table is omitted for simplicity.

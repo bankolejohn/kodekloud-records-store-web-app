@@ -341,7 +341,7 @@ docker-compose --env-file .env.staging up -d
 
 See [TROUBLESHOOTING.md](TROUBLESHOOTING.md) for known issues, including "variable is not set" warnings and 500 errors on `/products`.
 
-To learn how the alerts were debugged and tested, see [docs/alerting-fix-walkthrough.md](docs/alerting-fix-walkthrough.md). Run `./scripts/test_alert_rules.sh` after any change to `config/monitoring/*.yml`.
+To learn how the alerts were debugged and tested, see [docs/alerting-fix-walkthrough.md](docs/alerting-fix-walkthrough.md), then [docs/worker-ci-alerting-walkthrough.md](docs/worker-ci-alerting-walkthrough.md) for worker monitoring, CI checks and alert delivery. Run `./scripts/test_alert_rules.sh` after any change to `config/monitoring/*.yml`.
 
 ### Common Issues
 

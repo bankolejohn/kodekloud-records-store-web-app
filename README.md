@@ -6,7 +6,7 @@ A comprehensive demo application for learning and practicing **SRE**, **observab
 
 ## ☸️ Kubernetes (EKS) version
 
-This branch also runs the app and the full observability stack on Amazon EKS with Terraform, Helm and the Prometheus Operator. See [docs/kubernetes-eks-guide.md](docs/kubernetes-eks-guide.md) to build it, tear it down, and practice incidents, and [docs/kubernetes-migration-walkthrough.md](docs/kubernetes-migration-walkthrough.md) for what was done at each step, how, and why. Worked examples: [docs/postmortems/](docs/postmortems/). Runbooks: [docs/runbooks/](docs/runbooks/).
+This branch also runs the app and the full observability stack on Amazon EKS with Terraform, Helm and the Prometheus Operator. See [docs/kubernetes-eks-guide.md](docs/kubernetes-eks-guide.md) to build it, tear it down, and practice incidents, and [docs/kubernetes-migration-walkthrough.md](docs/kubernetes-migration-walkthrough.md) for what was done at each step, how, and why. To learn how to choose Kubernetes resources for any Compose app, read [docs/compose-to-kubernetes-deep-dive.md](docs/compose-to-kubernetes-deep-dive.md). Worked examples: [docs/postmortems/](docs/postmortems/). Runbooks: [docs/runbooks/](docs/runbooks/).
 
 ## 🎯 Overview
 

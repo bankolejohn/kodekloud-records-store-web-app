@@ -472,6 +472,7 @@ aws ecr describe-repositories --repository-names kodekloud-records    # expect R
 
 | If you want | Read |
 |---|---|
+| **Why** each Kubernetes resource was chosen (Deployment vs StatefulSet vs DaemonSet, Services, Helm, Operators), and a method for migrating any Compose app | [compose-to-kubernetes-deep-dive.md](compose-to-kubernetes-deep-dive.md) |
 | Why the alerts were rewritten, and SLO burn-rate alerts | [alerting-fix-walkthrough.md](alerting-fix-walkthrough.md) |
 | Worker monitoring, CI, alert delivery, Slack setup | [worker-ci-alerting-walkthrough.md](worker-ci-alerting-walkthrough.md) |
 | Why each Kubernetes and Terraform choice was made, and how problems were debugged | [kubernetes-migration-walkthrough.md](kubernetes-migration-walkthrough.md) |

@@ -113,6 +113,7 @@ Delivered alerts: `kubectl -n monitoring logs -f deploy/alert-receiver`.
 
 ```bash
 kubectl delete -f k8s/chaos/traffic.yaml --ignore-not-found
+kubectl -n monitoring delete prometheus,alertmanager --all --wait   # while the operator still runs
 helm -n monitoring uninstall kps loki fluent-bit pushgateway blackbox
 kubectl delete namespace records monitoring    # also deletes the PVCs and their EBS volumes
 cd infra/terraform
@@ -148,7 +149,7 @@ No load balancers existed (port-forward only), so nothing blocked the VPC deleti
 | No traces | OTLP endpoint hardcoded to `jaeger:4317` | Read `OTEL_EXPORTER_OTLP_ENDPOINT` |
 | Grafana Jaeger data source: 404 | Jaeger 2.23 dropped the legacy `/api/*` endpoints | Jaeger 2.20.0 |
 | `kubectl` times out after a network drop | Your public IP changed | Section 5, "API endpoint" |
-| Namespace stuck in `Terminating` during teardown | `Prometheus` and `Alertmanager` objects carry a finalizer that only the Prometheus Operator removes. Deleting the namespace deleted the operator before it could clean up. | Run the `helm uninstall` step **before** deleting the namespaces (section 6). If the cluster is being destroyed anyway it doesn't matter: the stuck objects go with it and hold no AWS resources. |
+| Namespace stuck in `Terminating` during teardown | `Prometheus` and `Alertmanager` objects carry a finalizer that only the Prometheus Operator removes. `helm uninstall` deletes the operator at the same moment as those objects, so it never cleans up. (Running `helm uninstall` first is **not** enough: tested 2026-12-31.) | Delete `prometheus,alertmanager` before `helm uninstall` (section 6). If already stuck: patch their `finalizers` to `null` ([REPLICATE.md §8.1](REPLICATE.md#81-remove-what-runs-in-the-cluster)). |
 | Port-forward stops working after a rollout | `port-forward svc/x` connects to one pod, which was replaced | Restart `k8s/port-forward.sh` |
 
 The full story of the first three is in [postmortems/2026-12-30-first-eks-deploy.md](postmortems/2026-12-30-first-eks-deploy.md).

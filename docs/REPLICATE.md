@@ -2,21 +2,21 @@
 
 One path, in order, for someone starting with a fresh laptop. Each step gives the command, what you should see, and why the step exists. The detailed reasoning lives in the linked docs; you don't need them to follow this guide.
 
-> **Status of this guide:** every step below was done for real on 2026-12-30, and the expected output comes from that run. But the steps were done across several attempts while bugs were being fixed. **The final files have not yet been run in one clean pass from an empty AWS account.** If a step fails, check [kubernetes-eks-guide.md §7 "Gotchas"](kubernetes-eks-guide.md#7-gotchas-found-while-building-this) first.
+> **Tested end to end on 2026-12-31:** a fresh clone of this branch, an empty AWS account and kubectl 1.37.4, following only this guide from Part 0 to Part 8. The expected output and times below come from that run. Two problems it found are fixed (see [Test record](#test-record-2026-12-31)). If a step fails, check [kubernetes-eks-guide.md §7 "Gotchas"](kubernetes-eks-guide.md#7-gotchas-found-while-building-this).
 
 | Part | What you do | Time | AWS cost |
 |---|---|---|---|
 | 0 | Install tools, check AWS access | 15–30 min | none |
 | 1 | Run everything locally with docker-compose | 15 min | none |
 | 2 | Prove the alerts work (break things locally) | 20 min | none |
-| 3 | Create the EKS cluster with Terraform | 20 min | starts billing |
+| 3 | Create the EKS cluster with Terraform | 35 min | starts billing |
 | 4 | Build and push the app image | 10 min | |
-| 5 | Deploy the app and monitoring stack | 15 min | |
+| 5 | Deploy the app and monitoring stack | 10–25 min | |
 | 6 | Check metrics, logs, traces and alerts | 15 min | |
 | 7 | Incident exercise | 30 min | |
-| 8 | **Destroy everything** and check nothing is left | 20 min | stops billing |
+| 8 | **Destroy everything** and check nothing is left | 30 min | stops billing |
 
-**EKS cost:** about $0.40/hour while the cluster exists (parts 3–8), so about $1.50 for a 3–4 hour run. Don't leave it running overnight.
+**EKS cost:** about $0.40/hour while the cluster exists (parts 3–8). The tested run billed for 2 h 27 min, about $1. Don't leave it running overnight.
 
 **Use the `kubernetes-eks` branch.** It contains everything on `main` plus the Kubernetes work.
 
@@ -110,6 +110,8 @@ curl -s localhost:8000/orders | python3 -m json.tool | grep -c processed
 | Prometheus | http://localhost:9090/alerts | Rules load, nothing firing |
 | Jaeger | http://localhost:16686 | Service `kodekloud-record-store-api-dev`, a `POST /checkout` trace |
 
+**Note on Grafana's data source "Test" button for Jaeger:** in this Grafana version (11.5) it reports `Plugin unavailable` even when Jaeger works. That's expected: the Jaeger data source has no server-side health check in 11.5. Check it by opening Explore, choosing Jaeger, and searching for a trace instead. (The Kubernetes setup runs a newer Grafana, where the button works.)
+
 ### 1.5 Run the alert rule tests
 
 ```bash
@@ -202,7 +204,7 @@ terraform plan -out=eks.tfplan
 **Expect:** `Plan: 60 to add, 0 to change, 0 to destroy.` Read the plan summary before applying. This is the habit that stops accidents.
 
 ```bash
-terraform apply eks.tfplan          # about 15 minutes; billing starts now
+terraform apply eks.tfplan          # about 30 minutes (cluster alone: 13m40s); billing starts now
 ```
 
 **Expect** at the end:
@@ -253,7 +255,7 @@ aws ecr describe-images --repository-name kodekloud-records --image-ids imageTag
 ## Part 5: Deploy the app and the monitoring stack
 
 ```bash
-APP_IMAGE="$REPO:$TAG" ./k8s/deploy.sh      # about 10–15 minutes
+APP_IMAGE="$REPO:$TAG" ./k8s/deploy.sh      # about 8–10 minutes when nothing fails
 ```
 
 **What it does, in order:**
@@ -269,7 +271,7 @@ APP_IMAGE="$REPO:$TAG" ./k8s/deploy.sh      # about 10–15 minutes
 
 **Expect** the last line: `==> Done. Open the UIs with: ./k8s/port-forward.sh`.
 
-**If it fails part-way** (for example, `503 Service Unavailable` downloading a chart), run it again. Every step is safe to repeat.
+**If it fails part-way, run it again.** Every step is safe to repeat. In the tested run, a short network drop between the laptop and the cluster failed it at the blackbox exporter (`http2: client connection lost`, `failed to download openapi`). The second run finished in 7.5 minutes. A chart download `503` from GitHub is the other common cause.
 
 **Check:**
 
@@ -316,7 +318,7 @@ Wait 2 minutes, then check each signal:
 | Traces | http://localhost:26686, service `kodekloud-record-store-api`, operation `POST /checkout` | Each trace has spans from **both** api and worker |
 | Alert delivery | `kubectl -n monitoring logs deploy/alert-receiver` | `listening on :5001` (alerts appear in Part 7) |
 
-**Always firing, by design:** `Watchdog` and `InfoInhibitor`. They are built-in heartbeat alerts, routed to a `null` receiver. `CheckoutLatencyTooHigh` also fires under this traffic, because the app adds a 0.5–2 s delay to 20% of checkouts on purpose.
+**Expected alerts with healthy traffic:** `Watchdog` always fires; it's a built-in heartbeat, routed to a `null` receiver. `InfoInhibitor` fires only while some `severity=info` alert is firing. `CheckoutLatencyTooHigh` and `LongRequestDuration` go pending (and `CheckoutLatencyTooHigh` fires after 10 minutes), because the app adds a 0.5–2 s delay to 20% of checkouts on purpose.
 
 **If a port-forward stops answering** (after a rollout or a network drop), stop `port-forward.sh` with Ctrl+C and start it again.
 
@@ -381,11 +383,21 @@ Stop `port-forward.sh` with Ctrl+C, then:
 
 ```bash
 kubectl delete -f k8s/chaos/traffic.yaml --ignore-not-found
+kubectl -n monitoring delete prometheus,alertmanager --all --wait
 helm -n monitoring uninstall kps loki fluent-bit pushgateway blackbox
 kubectl delete namespace records monitoring
 ```
 
-**Why `helm uninstall` first:** the Prometheus and Alertmanager objects carry a finalizer that only the Prometheus Operator removes. Deleting the namespace first removes the operator, and the namespace gets stuck in `Terminating`. If that happens anyway, it doesn't block the next steps.
+**Why delete `prometheus,alertmanager` first:** these two objects carry a finalizer (`monitoring.coreos.com/status-cleanup`) that only the Prometheus Operator removes. `helm uninstall` deletes the operator and these objects at the same moment, so the operator is gone before it can clean up, and the `monitoring` namespace stays in `Terminating` forever. Deleting them first, while the operator still runs, avoids that. Both orders were tested on 2026-12-31: `helm uninstall` alone got stuck; this order deleted the namespace in 24 seconds.
+
+**If the namespace is stuck anyway** (`kubectl get ns` shows `monitoring  Terminating`), remove the finalizers by hand:
+
+```bash
+kubectl -n monitoring patch prometheus kps-kube-prometheus-stack-prometheus --type=merge -p '{"metadata":{"finalizers":null}}'
+kubectl -n monitoring patch alertmanager kps-kube-prometheus-stack-alertmanager --type=merge -p '{"metadata":{"finalizers":null}}'
+```
+
+The namespace disappears within about 20 seconds. A stuck namespace holds no AWS resources, but it's still worth cleaning up properly; in a real cluster it blocks re-creating the namespace.
 
 ### 8.2 Check the disks are gone
 
@@ -441,6 +453,20 @@ aws ecr describe-repositories --repository-names kodekloud-records    # expect R
 **Left on purpose:** the cluster's KMS key is scheduled for deletion, not deleted at once. That's how AWS deletes KMS keys, and a key waiting to be deleted isn't billed. Your `~/.kube/config` still has an entry for the deleted cluster; remove it with `kubectl config delete-context <name>` if you like.
 
 ---
+
+## Test record (2026-12-31)
+
+| Part | Result | Notes |
+|---|---|---|
+| 0 | Pass | kubectl 1.37.4 downloaded for the test; other tools as listed |
+| 1 | Pass after fix | **Fix 1:** docker-compose used `jaeger:latest` (v2.23.0), which returns 404 on the old `/api/*` endpoints Grafana uses. Pinned to 2.20.0, the same as Kubernetes. |
+| 2 | Pass | Worker down: `CeleryWorkerNoConsumers` delivered after 2m38s, resolved about 5 min after restart. Database down: `HighErrorRate` and `CheckoutErrorBudgetBurnFast` firing, Medium and Slow pending, after about 4 min. |
+| 3 | Pass | 60 resources, apply 30 min (cluster 13m40s), 3 nodes Ready on v1.37.4 |
+| 4 | Pass | Image 89,887,405 bytes |
+| 5 | Pass on second run | First run failed on a short network drop; second run finished in 7.5 min. All pods Running, 0 restarts. |
+| 6 | Pass | All targets up; checkout 1.44/s; 3 consumers; 7 rule groups, 0 unhealthy; 7 dashboards; Prometheus, Loki and Jaeger data sources OK; Loki lines carry `trace_id`; traces include worker spans |
+| 7 | Pass | Alert fired 7.5 min after scaling to 1. Diagnosis: 1.31 arriving vs 0.64 processed, CPU 0.09 cores, customers waiting 230–252 s. Scaling to 3 raised processing to 1.9/s; resolved notification 9 min later. |
+| 8 | Pass after fix | **Fix 2:** the old order (`helm uninstall` then delete namespaces) left `monitoring` stuck in `Terminating`. Corrected order tested (§8.1). 60 resources destroyed in 13 min; all leftover checks empty. |
 
 ## What to read next
 

@@ -173,7 +173,9 @@ services:
       - kodekloud-record-store-net
 
   jaeger:
-    image: jaegertracing/jaeger:latest
+    # Pinned: 2.23+ returns 404 on the legacy /api/* query endpoints that
+    # Grafana's Jaeger data source uses. Same version as k8s/monitoring/jaeger.yaml.
+    image: jaegertracing/jaeger:2.20.0
     container_name: kodekloud-record-store-jaeger
     ports:
       - "16686:16686"  # UI
